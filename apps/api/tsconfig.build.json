@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "rootDir": "./src",
+    "incremental": false
+  },
+  "exclude": [
+    "node_modules",
+    "dist",
+    "prisma"
+  ],
+  "extends": "./tsconfig.json",
+  "include": [
+    "src/**/*"
+  ]
+}

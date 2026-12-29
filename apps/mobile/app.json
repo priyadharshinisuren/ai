@@ -1,0 +1,60 @@
+{
+  "expo": {
+    "android": {
+      "package": "com.example.shopon",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS"
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#f4005f"
+      },
+      "versionCode": 15
+    },
+    "experiments": {
+      "typedRoutes": true
+    },
+    "ios": {
+      "bundleIdentifier": "com.example.shopon",
+      "buildNumber": "15",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "ShopOn uses your camera so you can host live selling shows and take product photos.",
+        "NSMicrophoneUsageDescription": "ShopOn uses your microphone so viewers can hear you during live selling shows.",
+        "NSPhotoLibraryUsageDescription": "ShopOn uses your photo library so you can choose product images to upload and sell."
+      }
+    },
+    "name": "ShopOn",
+    "newArchEnabled": true,
+    "orientation": "portrait",
+    "plugins": [
+      "expo-router",
+      "@livekit/react-native-expo-plugin",
+      "@config-plugins/react-native-webrtc",
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "ShopOn uses your photos so you can add product images to sell.",
+          "cameraPermission": "ShopOn uses your camera so you can take product photos to sell."
+        }
+      ],
+      "expo-video"
+    ],
+    "scheme": "shopon",
+    "slug": "shopon",
+    "userInterfaceStyle": "light",
+    "version": "0.3.12",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    }
+  }
+}

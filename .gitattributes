@@ -1,0 +1,5 @@
+# Shell entrypoint must keep LF endings or the Docker container fails
+# to start ("exec ./docker-entrypoint.sh: no such file or directory")
+# when committed from Windows with autocrlf.
+*.sh text eol=lf
+Dockerfile text eol=lf

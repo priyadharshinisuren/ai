@@ -1,0 +1,562 @@
+// ShopOn data model — follows ../../ARCHITECTURE.md section 4.
+// Money is always integer minor units (paise). Never floats.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  // Runtime queries. On Neon use the POOLED string (host has "-pooler").
+  url = env("DATABASE_URL")
+  // Migrations only (prisma migrate deploy/dev). On Neon use the DIRECT
+  // (non-pooled) string — migrations need a single session/advisory lock
+  // and can hang through PgBouncer. Locally set DIRECT_URL to the same
+  // value as DATABASE_URL (see .env.example).
+  directUrl = env("DIRECT_URL")
+}
+
+enum AccountType {
+  BUYER
+  SELLER
+  ADMIN
+}
+
+enum OfferKind {
+  PERCENT
+  FLAT
+}
+
+enum ProductStatus {
+  DRAFT
+  ACTIVE
+  SOLD_OUT
+  ARCHIVED
+}
+
+enum ShowStatus {
+  SCHEDULED
+  LIVE
+  ENDED
+}
+
+enum AuctionStatus {
+  PENDING
+  LIVE
+  ENDED
+  CANCELLED
+}
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  PAID
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+enum OrderItemSource {
+  AUCTION
+  BUY_NOW
+  VIDEO
+  SHOP
+}
+
+model User {
+  id          String   @id @default(cuid())
+  name        String?
+  email       String?  @unique
+  phone       String?  @unique
+  avatarUrl   String?  @map("avatar_url")
+  // bcrypt hash; null for OTP-only / seeded-before-auth users.
+  passwordHash String? @map("password_hash")
+  // Buyer vs Seller login. SELLER accounts also have a SellerProfile and
+  // may create products/shows/auctions and host live video; BUYER accounts
+  // can browse, chat, bid and order. Sellers can buy too.
+  accountType AccountType @default(BUYER) @map("account_type")
+  // Kept in sync with accountType (isSeller == accountType == SELLER) for
+  // older queries/clients; accountType is the source of truth.
+  isSeller    Boolean  @default(false) @map("is_seller")
+  // Admins can suspend an account: login (and OTP/refresh) are blocked.
+  suspended   Boolean  @default(false)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  sellerProfile SellerProfile?
+  products      Product[]      @relation("SellerProducts")
+  videos        Video[]
+  liveShows     LiveShow[]
+  bids          Bid[]
+  wonAuctions   Auction[]      @relation("AuctionWinner")
+  orders        Order[]        @relation("BuyerOrders")
+  sales         Order[]        @relation("SellerOrders")
+  chatMessages  ChatMessage[]
+  following     Follow[]       @relation("Follower")
+  followers     Follow[]       @relation("Followed")
+  likes         Like[]
+  saves         Save[]
+  notifications Notification[]
+  addresses     Address[]
+  refreshTokens RefreshToken[]
+  offers        Offer[]        @relation("SellerOffers")
+  buyerThreads  MessageThread[] @relation("BuyerThreads")
+  sellerThreads MessageThread[] @relation("SellerThreads")
+  directMessages DirectMessage[]
+  productQuestions ProductQuestion[]
+
+  @@map("users")
+}
+
+model SellerProfile {
+  id                 String   @id @default(cuid())
+  userId             String   @unique @map("user_id")
+  shopName           String   @unique @map("shop_name")
+  bio                String?
+  rating             Float    @default(0)
+  verificationStatus String   @default("unverified") @map("verification_status")
+  // Default AI avatar presenter for this seller's new products
+  // (catalog in avatar.util.ts: aria | kabir | meera | pip).
+  avatarId           String   @default("aria") @map("avatar_id")
+  // TODO: payout details belong in the payment provider, not raw here.
+  payoutRef          String?  @map("payout_ref")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("seller_profiles")
+}
+
+model Product {
+  id            String        @id @default(cuid())
+  sellerId      String        @map("seller_id")
+  title         String
+  description   String        @default("")
+  imageUrls     String[]      @default([]) @map("image_urls")
+  // Seller-uploaded product demo video; Emma 10-min chapters show it inset.
+  videoUrl      String?       @map("video_url")
+  pricePaise    Int           @map("price_paise")
+  compareAtPaise Int?         @map("compare_at_paise")
+  stock         Int           @default(0)
+  category      String        @default("General")
+  // Discovery/filter facets (brand + product type, e.g. "SoundWave"/"Earbuds").
+  brand         String        @default("")
+  type          String        @default("")
+  rating        Float         @default(0)
+  ratingCount   Int           @default(0) @map("rating_count")
+  // Suggested live-auction terms for this product (e.g. ₹1 start).
+  auctionStartPricePaise Int? @map("auction_start_price_paise")
+  auctionIncrementPaise  Int? @map("auction_increment_paise")
+  // AI avatar presenter for this product (aria | kabir | meera | pip).
+  avatarId      String        @default("aria") @map("avatar_id")
+  // Cached AI-avatar presenter script for avatarId (see AvatarModule);
+  // regenerated on demand, cleared when avatarId/content changes.
+  avatarScript  String?       @map("avatar_script")
+  status        ProductStatus @default(ACTIVE)
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+
+  seller       User          @relation("SellerProducts", fields: [sellerId], references: [id])
+  videos       Video[]
+  showProducts ShowProduct[]
+  auctions     Auction[]
+  orderItems   OrderItem[]
+  saves        Save[]
+  offers       Offer[]
+  threads      MessageThread[]
+  questions    ProductQuestion[]
+
+  @@index([category, status])
+  @@index([brand, status])
+  @@index([type, status])
+  @@index([sellerId, status])
+  @@map("products")
+}
+
+model Video {
+  id          String   @id @default(cuid())
+  sellerId    String   @map("seller_id")
+  productId   String?  @map("product_id")
+  playbackUrl String   @map("playback_url")
+  thumbnailUrl String? @map("thumbnail_url")
+  caption     String   @default("")
+  viewCount   Int      @default(0) @map("view_count")
+  likeCount   Int      @default(0) @map("like_count")
+  createdAt   DateTime @default(now()) @map("created_at")
+  // Pre-recorded avatar explaining video (15-minute) support.
+  // kind: FEED | PRERECORDED_AVATAR. provider: nuance | heygen | did |
+  // tavus | portrait | upload. chapters/script are JSON arrays
+  // (see modules/avatar-videos). productIds drives overlay switching.
+  title           String   @default("")
+  kind            String   @default("FEED")
+  durationSeconds Int      @default(900) @map("duration_seconds")
+  avatarId        String   @default("aria") @map("avatar_id")
+  provider        String   @default("upload")
+  chapters        Json?
+  script          Json?
+  productIds      String[] @default([]) @map("product_ids")
+  status          String   @default("PUBLISHED")
+
+  seller  User     @relation(fields: [sellerId], references: [id])
+  product Product? @relation(fields: [productId], references: [id])
+  likes   Like[]
+
+  @@map("videos")
+}
+
+model LiveShow {
+  id          String     @id @default(cuid())
+  sellerId    String     @map("seller_id")
+  title       String
+  status      ShowStatus @default(SCHEDULED)
+  // LiveKit/Agora room identifier; null until streaming is wired.
+  roomId      String?    @map("room_id")
+  scheduledAt DateTime?  @map("scheduled_at")
+  startedAt   DateTime?  @map("started_at")
+  endedAt     DateTime?  @map("ended_at")
+  createdAt   DateTime   @default(now()) @map("created_at")
+
+  seller       User          @relation(fields: [sellerId], references: [id])
+  showProducts ShowProduct[]
+  auctions     Auction[]
+  chatMessages ChatMessage[]
+  offers       Offer[]
+
+  @@index([status])
+  @@map("live_shows")
+}
+
+model ShowProduct {
+  id        String  @id @default(cuid())
+  showId    String  @map("show_id")
+  productId String  @map("product_id")
+  pinOrder  Int     @default(0) @map("pin_order")
+  isPinned  Boolean @default(false) @map("is_pinned")
+
+  show    LiveShow @relation(fields: [showId], references: [id], onDelete: Cascade)
+  product Product  @relation(fields: [productId], references: [id])
+
+  @@unique([showId, productId])
+  @@map("show_products")
+}
+
+model Auction {
+  id               String        @id @default(cuid())
+  showId           String        @map("show_id")
+  productId        String        @map("product_id")
+  startPricePaise  Int           @map("start_price_paise")
+  currentPricePaise Int          @map("current_price_paise")
+  minIncrementPaise Int          @default(10000) @map("min_increment_paise")
+  currentWinnerId  String?       @map("current_winner_id")
+  status           AuctionStatus @default(PENDING)
+  startsAt         DateTime      @default(now()) @map("starts_at")
+  endsAt           DateTime      @map("ends_at")
+  // Set by the closing sweep / seller hammer when status flips to ENDED.
+  endedAt          DateTime?     @map("ended_at")
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+
+  show          LiveShow @relation(fields: [showId], references: [id])
+  product       Product  @relation(fields: [productId], references: [id])
+  currentWinner User?    @relation("AuctionWinner", fields: [currentWinnerId], references: [id])
+  bids          Bid[]
+  // Winner order created at close (at most one — see Order.auctionId).
+  order         Order?
+
+  @@index([showId, status])
+  // Closing sweep: LIVE auctions whose endsAt has passed.
+  @@index([status, endsAt])
+  @@map("auctions")
+}
+
+model Bid {
+  id             String   @id @default(cuid())
+  auctionId      String   @map("auction_id")
+  userId         String   @map("user_id")
+  amountPaise    Int      @map("amount_paise")
+  // Client-supplied key so retries/double-taps can't double-bid.
+  idempotencyKey String?  @unique @map("idempotency_key")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  auction Auction @relation(fields: [auctionId], references: [id])
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@index([auctionId, createdAt])
+  @@map("bids")
+}
+
+model Order {
+  id            String      @id @default(cuid())
+  buyerId       String      @map("buyer_id")
+  sellerId      String      @map("seller_id")
+  // Set only for auction-win orders. Unique so the closing sweep can
+  // never create a duplicate winner order for the same auction, even
+  // if two closers race (the loser hits this constraint / sees the row).
+  auctionId     String?     @unique @map("auction_id")
+  status        OrderStatus @default(PENDING_PAYMENT)
+  subtotalPaise Int         @map("subtotal_paise")
+  discountPaise Int         @default(0) @map("discount_paise")
+  shippingPaise Int         @default(0) @map("shipping_paise")
+  totalPaise    Int         @map("total_paise")
+  addressId     String?     @map("address_id")
+  // Applied offer/coupon (discountPaise is the server-computed amount).
+  offerId       String?     @map("offer_id")
+  couponCode    String?     @map("coupon_code")
+  // Client checkout idempotency key: a retried POST /orders with the same
+  // key returns the orders from the first attempt instead of duplicating.
+  checkoutKey   String?     @map("checkout_key")
+  createdAt     DateTime    @default(now()) @map("created_at")
+  updatedAt     DateTime    @updatedAt @map("updated_at")
+
+  buyer    User        @relation("BuyerOrders", fields: [buyerId], references: [id])
+  seller   User        @relation("SellerOrders", fields: [sellerId], references: [id])
+  auction  Auction?    @relation(fields: [auctionId], references: [id])
+  address  Address?    @relation(fields: [addressId], references: [id])
+  items    OrderItem[]
+  payments Payment[]
+  offer    Offer?      @relation(fields: [offerId], references: [id])
+
+  @@index([buyerId, createdAt])
+  @@index([sellerId, createdAt])
+  @@index([checkoutKey])
+  @@map("orders")
+}
+
+model OrderItem {
+  id         String          @id @default(cuid())
+  orderId    String          @map("order_id")
+  productId  String          @map("product_id")
+  pricePaise Int             @map("price_paise")
+  quantity   Int             @default(1)
+  source     OrderItemSource @default(SHOP)
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+
+  @@map("order_items")
+}
+
+model Payment {
+  id          String        @id @default(cuid())
+  orderId     String        @map("order_id")
+  provider    String        @default("none") // "none" | "razorpay" | "demo"
+  // Legacy mirror of providerOrderId for Razorpay rows.
+  providerRef String?       @map("provider_ref")
+  // Razorpay order id (order_...) created before checkout opens.
+  providerOrderId   String? @map("provider_order_id")
+  // Razorpay payment id (pay_...) after a successful capture.
+  providerPaymentId String? @map("provider_payment_id")
+  // Payment method reported by the provider (upi/card/netbanking/...).
+  method      String?
+  idempotencyKey String?    @unique @map("idempotency_key")
+  status      PaymentStatus @default(PENDING)
+  amountPaise Int           @map("amount_paise")
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+
+  order Order @relation(fields: [orderId], references: [id])
+
+  @@index([providerOrderId])
+  @@index([orderId, status])
+  @@map("payments")
+}
+
+model ChatMessage {
+  id        String   @id @default(cuid())
+  showId    String   @map("show_id")
+  userId    String   @map("user_id")
+  body      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  show LiveShow @relation(fields: [showId], references: [id], onDelete: Cascade)
+  user User     @relation(fields: [userId], references: [id])
+
+  @@index([showId, createdAt])
+  @@map("chat_messages")
+}
+
+model Follow {
+  followerId String   @map("follower_id")
+  followedId String   @map("followed_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  follower User @relation("Follower", fields: [followerId], references: [id], onDelete: Cascade)
+  followed User @relation("Followed", fields: [followedId], references: [id], onDelete: Cascade)
+
+  @@id([followerId, followedId])
+  @@map("follows")
+}
+
+model Like {
+  userId    String   @map("user_id")
+  videoId   String   @map("video_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  video Video @relation(fields: [videoId], references: [id], onDelete: Cascade)
+
+  @@id([userId, videoId])
+  @@map("likes")
+}
+
+model Save {
+  userId    String   @map("user_id")
+  productId String   @map("product_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([userId, productId])
+  @@map("saves")
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  type      String // e.g. "show_starting" | "outbid" | "order_update"
+  title     String
+  body      String   @default("")
+  readAt    DateTime? @map("read_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model Address {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  name      String
+  line1     String
+  line2     String?
+  city      String
+  state     String
+  pincode   String
+  phone     String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orders Order[]
+
+  @@map("addresses")
+}
+
+// Rotating refresh tokens: only the SHA-256 hash is stored, so a DB leak
+// doesn't hand out usable tokens. Rotation revokes the presented token;
+// presenting an already-revoked token revokes all of the user's tokens.
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+// Seller promo code / live offer. `value` is a percent (1-90) for PERCENT
+// or a paise amount for FLAT. Scope narrows by product and/or show when
+// set; otherwise the offer applies to any order from this seller.
+model Offer {
+  id               String    @id @default(cuid())
+  sellerId         String    @map("seller_id")
+  code             String
+  title            String    @default("")
+  kind             OfferKind
+  value            Int
+  minOrderPaise    Int       @default(0) @map("min_order_paise")
+  maxDiscountPaise Int?      @map("max_discount_paise")
+  productId        String?   @map("product_id")
+  showId           String?   @map("show_id")
+  startsAt         DateTime  @default(now()) @map("starts_at")
+  endsAt           DateTime  @map("ends_at")
+  usageLimit       Int?      @map("usage_limit")
+  usedCount        Int       @default(0) @map("used_count")
+  isActive         Boolean   @default(true) @map("is_active")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  seller  User      @relation("SellerOffers", fields: [sellerId], references: [id])
+  product Product?  @relation(fields: [productId], references: [id])
+  show    LiveShow? @relation(fields: [showId], references: [id])
+  orders  Order[]
+
+  @@unique([sellerId, code])
+  @@index([code])
+  @@index([sellerId, isActive])
+  @@map("offers")
+}
+
+// Buyer <-> seller direct-message thread, optionally about one product.
+// Note: Postgres unique indexes treat NULL product_id as distinct, so the
+// service get-or-creates explicitly for the no-product case.
+model MessageThread {
+  id            String    @id @default(cuid())
+  buyerId       String    @map("buyer_id")
+  sellerId      String    @map("seller_id")
+  productId     String?   @map("product_id")
+  lastMessageAt DateTime? @map("last_message_at")
+  buyerUnread   Int       @default(0) @map("buyer_unread")
+  sellerUnread  Int       @default(0) @map("seller_unread")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  buyer    User            @relation("BuyerThreads", fields: [buyerId], references: [id])
+  seller   User            @relation("SellerThreads", fields: [sellerId], references: [id])
+  product  Product?        @relation(fields: [productId], references: [id])
+  messages DirectMessage[]
+
+  @@unique([buyerId, sellerId, productId])
+  @@index([buyerId, lastMessageAt])
+  @@index([sellerId, lastMessageAt])
+  @@map("message_threads")
+}
+
+model DirectMessage {
+  id        String    @id @default(cuid())
+  threadId  String    @map("thread_id")
+  senderId  String    @map("sender_id")
+  body      String
+  readAt    DateTime? @map("read_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  thread MessageThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  sender User          @relation(fields: [senderId], references: [id])
+
+  @@index([threadId, createdAt])
+  @@map("direct_messages")
+}
+
+// AI-avatar Q&A log: every answered product question, with its source
+// ("rule" grounded rules, or "llm" when a provider key is configured).
+model ProductQuestion {
+  id        String   @id @default(cuid())
+  productId String   @map("product_id")
+  userId    String?  @map("user_id")
+  question  String
+  answer    String
+  source    String   @default("rule")
+  // Avatar persona that answered (shopper's choice or the product's).
+  avatarId  String   @default("aria") @map("avatar_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user    User?   @relation(fields: [userId], references: [id])
+
+  @@index([productId, createdAt])
+  @@map("product_questions")
+}

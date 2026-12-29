@@ -1,0 +1,27 @@
+# Keep the Railway/Docker build context small and secret-free.
+# The Dockerfile copies only the API workspace; everything below is
+# never needed inside the image.
+**/node_modules
+**/dist
+**/.expo
+**/.env
+**/.env.*
+!**/.env.example
+*.log
+.DS_Store
+coverage
+.git
+# Mobile app source/assets (its package.json is still copied by the
+# Dockerfile for npm-workspaces validation — do not ignore that file).
+apps/mobile/app
+apps/mobile/src
+apps/mobile/assets
+apps/mobile/app.json
+apps/mobile/babel.config.js
+apps/mobile/tsconfig.json
+# Local Windows launchers / smoke scripts / frontend deploy config.
+*.bat
+scripts
+vercel.json
+docker-compose.yml
+README.md

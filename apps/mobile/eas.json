@@ -1,0 +1,51 @@
+{
+    "build": {
+        "development": {
+            "android": {
+                "buildType": "apk"
+            },
+            "developmentClient": true,
+            "distribution": "internal",
+            "env": {
+                "EXPO_PUBLIC_USE_MOCKS": "true"
+            },
+            "ios": {
+                "simulator": false
+            }
+        },
+        "preview": {
+            "android": {
+                "buildType": "apk"
+            },
+            "distribution": "internal",
+            "env": {
+                "EXPO_PUBLIC_USE_MOCKS": "true"
+            },
+            "ios": {
+                "simulator": false
+            }
+        },
+        "production": {
+            "android": {
+                "buildType": "app-bundle"
+            },
+            "autoIncrement": true,
+            "env": {
+                "EXPO_PUBLIC_USE_MOCKS": "true"
+            },
+            "ios": {
+                "simulator": false
+            }
+        }
+    },
+    "cli": {
+        "appVersionSource": "local",
+        "version": ">= 12.0.0"
+    },
+    "submit": {
+        "production": {
+            "android": {},
+            "ios": {}
+        }
+    }
+}
